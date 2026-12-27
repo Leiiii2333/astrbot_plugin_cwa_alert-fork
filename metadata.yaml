@@ -1,15 +1,11 @@
 name: astrbot_plugin_cwa_alert
-display_name: 中央氣象署警報播報
-short_desc: 跨平台播報臺灣天氣、地震、颱風與災害警特報。
-desc: 透過中央氣象署開放資料 API 與官方 RSS，向已登記群組播報天氣、地震、颱風、豪雨及其他災害警特報。
-version: 0.2.1
+display_name: 中国气象预警播报
+short_desc: 跨平台播报中国大陆天气、地震、海啸与气象灾害预警，地区可精确到区县，可选接入台湾中央气象署预警。
+desc: 通过中央气象台、中国地震台网、国家海洋环境预报中心与中国天气网，按目标分别推送日常天气和灾害预警，大陆数据源无需授权码，地区选择支持省/市/区县三级细化，日常天气与预警的黑白名单分开配置；可选开启台湾中央气象署开放数据接入（需授权码），播报台湾 22 县市的气象预警、地震与台风消息。
+version: 0.7.0
 author: Qiuxyi_0
-repo: "https://github.com/Vlxnz/astrbot_plugin_cwa_alert"
+repo: "https://github.com/Leiiii2333/astrbot_plugin_cwa_alert-fork"
 astrbot_version: ">=4.26.0b10,<5"
-views:
-  - name: settings
-    title: 氣象播報設定
-    target: plugin_page
 support_platforms:
   - aiocqhttp
   - qq_official

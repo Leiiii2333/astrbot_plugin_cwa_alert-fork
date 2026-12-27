@@ -14,3 +14,15 @@ dist/
 .idea/
 .vscode/
 *.log
+*.pyo
+pytest-cache-files-*/
+.test-runtime-*/
+tmp*/
+node_modules/
+web_src/node_modules/
+*.db
+*.sqlite
+*.sqlite3
+SA.json
+.credentials.yaml
+storage_state.json

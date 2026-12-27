@@ -1,1 +1,1 @@
-"""Central Weather Administration alert plugin for AstrBot."""
+"""Mainland China weather alert plugin for AstrBot."""

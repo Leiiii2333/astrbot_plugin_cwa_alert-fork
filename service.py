@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 TAIPEI_TIMEZONE = timezone(timedelta(hours=8), name="Asia/Taipei")
 DEFAULT_POLL_INTERVAL_SECONDS = 120
@@ -51,35 +51,12 @@ ALERT_TYPE_LABELS = {
     "typhoon": "颱風",
     "rain": "豪雨／大雨",
     "wind": "陸上強風",
-    "thunderstorm": "大雷雨即時訊息",
-    "typhoon_wind": "颱風強風告警",
-    "mountain_rain": "山區暴雨警示",
     "fog": "濃霧",
     "heat": "高溫",
     "cold": "低溫",
     "other": "其他天氣警報",
 }
 ALERT_TYPES = tuple(ALERT_TYPE_LABELS)
-_DEFAULT_ALERT_TYPES = tuple(
-    category
-    for category in ALERT_TYPES
-    if category not in {"thunderstorm", "typhoon_wind", "mountain_rain"}
-)
-MEDIA_LABELS = {
-    "typhoon_bulletin": "颱風警報單",
-    "typhoon_track": "颱風動態圖",
-    "typhoon_pdf": "颱風輔助說明（PDF）",
-    "earthquake_report": "地震報告圖（需 API）",
-    "earthquake_shakemap": "地震震度圖（需 API）",
-    "tsunami_bulletin": "海嘯消息發布圖",
-    "tsunami_earthquake": "海嘯報文地震資訊圖",
-    "rain_warning_map": "豪大雨特報區域圖",
-    "rain_forecast": "12 小時定量降水預報圖",
-}
-MANUAL_MEDIA_LABELS = {
-    "radar_composite": "臺灣雷達合成圖",
-    "satellite_infrared": "臺灣紅外線衛星雲圖",
-}
 NATIONAL_ALERT_TYPES = frozenset(
     {"significant_earthquake", "local_earthquake", "tsunami", "typhoon"}
 )
@@ -92,9 +69,6 @@ DEFAULT_SETTINGS = {
     "api_key": "",
     "poll_interval_seconds": DEFAULT_POLL_INTERVAL_SECONDS,
     "subscriptions": [],
-    "admin_notifications_enabled": False,
-    "admin_notify_target_umo": "",
-    "subscription_templates": [],
 }
 
 _CITY_ALIASES = {
@@ -105,7 +79,6 @@ _CITY_ALIASES = {
 }
 _CATEGORY_ALIASES = {
     **{key: key for key in ALERT_TYPES},
-    **{label: category for category, label in ALERT_TYPE_LABELS.items()},
     "earthquake": "significant_earthquake",
     "significant-earthquake": "significant_earthquake",
     "local-earthquake": "local_earthquake",
@@ -117,11 +90,21 @@ _CATEGORY_ALIASES = {
     "high-temperature": "heat",
     "low_temperature": "cold",
     "low-temperature": "cold",
+    "顯著有感地震": "significant_earthquake",
+    "小區域有感地震": "local_earthquake",
     "地震": "significant_earthquake",
+    "海嘯": "tsunami",
+    "颱風": "typhoon",
     "台風": "typhoon",
     "豪雨": "rain",
     "大雨": "rain",
+    "豪雨／大雨": "rain",
+    "陸上強風": "wind",
     "強風": "wind",
+    "濃霧": "fog",
+    "高溫": "heat",
+    "低溫": "cold",
+    "其他天氣警報": "other",
 }
 _TIME_PATTERN = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 _RSS_TITLE_PREFIX_PATTERN = re.compile(
@@ -183,9 +166,6 @@ def default_settings() -> dict[str, Any]:
         "api_key": "",
         "poll_interval_seconds": DEFAULT_POLL_INTERVAL_SECONDS,
         "subscriptions": [],
-        "admin_notifications_enabled": False,
-        "admin_notify_target_umo": "",
-        "subscription_templates": [],
     }
 
 
@@ -310,7 +290,7 @@ def normalize_subscription(raw: Mapping[str, Any]) -> dict[str, Any]:
     if len(forecast_times) > MAX_FORECAST_TIMES:
         raise ValidationError(f"每個群組最多設定 {MAX_FORECAST_TIMES} 個播報時間。")
 
-    alerts_value = raw.get("alert_types", _DEFAULT_ALERT_TYPES)
+    alerts_value = raw.get("alert_types", list(ALERT_TYPES))
     if isinstance(alerts_value, (str, bytes)) or not isinstance(alerts_value, Sequence):
         raise ValidationError("災害類型必須是陣列。")
     alert_types: list[str] = []
@@ -318,18 +298,6 @@ def normalize_subscription(raw: Mapping[str, Any]) -> dict[str, Any]:
         alert_type = normalize_alert_type(value)
         if alert_type not in alert_types:
             alert_types.append(alert_type)
-
-    media_types = raw.get(
-        "media_types", ["typhoon_bulletin"] if "typhoon" in alert_types else []
-    )
-    if not isinstance(media_types, (list, tuple)) or any(
-        not isinstance(value, str) or value not in MEDIA_LABELS for value in media_types
-    ):
-        raise ValidationError("官方圖資類型無效。")
-
-    weather_card_enabled = _normalize_bool(
-        raw.get("weather_card_enabled", False), "天氣圖片卡片狀態"
-    )
 
     return {
         "id": subscription_id,
@@ -339,41 +307,6 @@ def normalize_subscription(raw: Mapping[str, Any]) -> dict[str, Any]:
         "forecast_enabled": forecast_enabled,
         "forecast_times": forecast_times,
         "alert_types": alert_types,
-        "media_types": list(dict.fromkeys(media_types)),
-        "weather_card_enabled": weather_card_enabled,
-    }
-
-
-def normalize_subscription_template(raw: Mapping[str, Any]) -> dict[str, Any]:
-    """Validate a reusable group subscription template."""
-    if not isinstance(raw, Mapping):
-        raise ValidationError("訂閱範本必須是物件。")
-    template_id = _bounded_text(raw.get("id"), "範本識別碼", 64, required=True)
-    name = _bounded_text(raw.get("name"), "範本名稱", 40, required=True)
-    subscription = normalize_subscription(
-        {
-            "target_umo": f"template:{template_id}",
-            "enabled": raw.get("enabled", True),
-            "cities": raw.get("cities", []),
-            "forecast_enabled": raw.get("forecast_enabled", False),
-            "forecast_times": raw.get("forecast_times", list(DEFAULT_FORECAST_TIMES)),
-            "alert_types": raw.get("alert_types", []),
-            "media_types": raw.get("media_types", []),
-            "weather_card_enabled": raw.get("weather_card_enabled", False),
-        }
-    )
-    if not subscription["forecast_enabled"] and not subscription["alert_types"]:
-        raise ValidationError("訂閱範本至少要包含天氣或一種警報。")
-    return {
-        "id": template_id,
-        "name": name,
-        "enabled": subscription["enabled"],
-        "cities": subscription["cities"],
-        "forecast_enabled": subscription["forecast_enabled"],
-        "forecast_times": subscription["forecast_times"],
-        "alert_types": subscription["alert_types"],
-        "media_types": subscription["media_types"],
-        "weather_card_enabled": subscription["weather_card_enabled"],
     }
 
 
@@ -433,30 +366,6 @@ def normalize_settings(
     if len(api_key) > 512:
         raise ValidationError("中央氣象署授權碼格式過長。")
 
-    admin_notify_target = str(raw.get("admin_notify_target_umo") or "").strip()
-    if len(admin_notify_target) > 1024:
-        raise ValidationError("管理員通知目標格式過長。")
-    admin_notifications_enabled = _normalize_bool(
-        raw.get("admin_notifications_enabled", False), "管理員異常通知狀態"
-    )
-    if admin_notifications_enabled and not admin_notify_target:
-        raise ValidationError("啟用管理員異常通知前，請先選擇通知群組。")
-
-    templates_value = raw.get("subscription_templates", [])
-    if isinstance(templates_value, (str, bytes)) or not isinstance(
-        templates_value, Sequence
-    ):
-        raise ValidationError("訂閱範本必須是陣列。")
-    if len(templates_value) > 30:
-        raise ValidationError("最多可保存 30 個訂閱範本。")
-    templates = [normalize_subscription_template(item) for item in templates_value]
-    template_ids = [item["id"] for item in templates]
-    template_names = [item["name"].casefold() for item in templates]
-    if len(set(template_ids)) != len(template_ids) or len(set(template_names)) != len(
-        template_names
-    ):
-        raise ValidationError("訂閱範本的識別碼和名稱不可重複。")
-
     subscriptions_value = raw.get("subscriptions", [])
     if isinstance(subscriptions_value, (str, bytes)) or not isinstance(
         subscriptions_value, Sequence
@@ -502,9 +411,6 @@ def normalize_settings(
         "api_key": api_key,
         "poll_interval_seconds": poll_interval,
         "subscriptions": subscriptions,
-        "admin_notifications_enabled": admin_notifications_enabled,
-        "admin_notify_target_umo": admin_notify_target,
-        "subscription_templates": templates,
     }
 
 
@@ -753,7 +659,7 @@ def update_source_state(
 
 
 def event_fingerprint(event: Any) -> str:
-    """Build the legacy content fingerprint for one alert event.
+    """Build a source-independent SHA-256 identity for one alert event.
 
     API-only identifiers, RSS GUIDs, source names, and tracking query strings are
     deliberately excluded so a source switch does not replay the same warning.
@@ -797,164 +703,6 @@ def event_fingerprint(event: Any) -> str:
     parts = [category, title, bulletin, published, "|".join(areas), description]
     canonical = "\x1f".join(parts)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def event_identity_keys(event: Any) -> tuple[str, ...]:
-    """Return verified identity candidates followed by the legacy content hash.
-
-    Source-scoped identifiers must have a version timestamp and are never
-    compared between API and RSS. Matching across sources requires an official
-    report key; publication time alone never identifies an event.
-
-    Args:
-        event: Normalized alert event.
-
-    Returns:
-        Identity candidates, from strongest to legacy.
-    """
-    category = _event_category(event)
-    cancelled = "cancel" if _value(event, "is_cancellation", default=False) else "live"
-    source = str(_value(event, "source", default="") or "")
-    issue = _parse_datetime(_event_issue_at(event))
-    issued = _canonical_event_time(issue) if issue else ""
-    bulletin = _normalize_bulletin(_value(event, "bulletin_no", default=""))
-    update = (
-        "update"
-        if str(_value(event, "msg_type", default="") or "").lower() == "update"
-        else ""
-    )
-    keys: list[str] = []
-
-    def add(*parts: str) -> None:
-        payload = "\x1f".join((category, cancelled, update, *parts))
-        keys.append(f"event:v2:{hashlib.sha256(payload.encode('utf-8')).hexdigest()}")
-
-    report = ""
-    quake_scope: tuple[str, ...] = ()
-    if category == "tsunami":
-        report = str(_value(event, "tsunami_report", default="") or "")
-        if issued and re.fullmatch(r"[0-9]{6}(?:0[1-9]|[1-9][0-9])", report):
-            add("tsunami-report", report, issued)
-    elif category in {"significant_earthquake", "local_earthquake"}:
-        report = str(_value(event, "earthquake_report", default="") or "")
-        # The annual number can include the ROC year in structured data. The
-        # suffix 000 is not a numbered report and must never be a shared key.
-        if (
-            issue
-            and re.fullmatch(r"[0-9]{6}", report)
-            and int(report[:3]) == _as_taipei(issue).year - 1911
-        ):
-            report = report[-3:]
-        if (
-            category == "significant_earthquake"
-            and issue
-            and re.fullmatch(r"[0-9]{1,3}", report)
-            and int(report) > 0
-        ):
-            report = str(int(report))
-            add("earthquake-report", report, issued, bulletin)
-        else:
-            quake_scope = (
-                _canonical_event_time(_value(event, "origin_at")),
-                _canonical_fingerprint_text(_value(event, "location", "epicenter")),
-            )
-
-    identifier = str(_value(event, "official_id", "guid", default="") or "").strip()
-    id_kind = str(_value(event, "official_id_kind", default="") or "")
-    if not id_kind:
-        id_kind = {"api": "api", "rss": "rss_guid"}.get(source, "")
-    real_id = (
-        0 < len(identifier) <= 256
-        and not any(ord(char) < 32 for char in identifier)
-        and not identifier.lower().startswith(("http:", "https:", "//", "/"))
-        and not re.fullmatch(r"[A-Z]-[A-Z]\d{4}-\d{3}", identifier)
-        and not (
-            category in {"significant_earthquake", "local_earthquake"}
-            and re.fullmatch(r"(?:[0-9]{3})?000|0", identifier)
-        )
-    )
-    if (
-        issued
-        and real_id
-        and (
-            (source == "api" and id_kind in {"api", "cap", "earthquake"})
-            or (source == "rss" and id_kind == "rss_guid")
-        )
-    ):
-        # A single CAP envelope may contain separate areas/levels. A county
-        # used to route messages is not enough to distinguish those entries.
-        scope = ()
-        if id_kind == "cap" or category not in NATIONAL_ALERT_TYPES:
-            scope = tuple(
-                sorted(
-                    {
-                        canonical
-                        for area in _alert_display_areas(event)
-                        if (canonical := _canonical_fingerprint_text(area))
-                    }
-                )
-            )
-        if id_kind != "cap" or scope:
-            label = (
-                _canonical_fingerprint_text(_value(event, "title", default=""))
-                if id_kind == "cap"
-                else ""
-            )
-            add(
-                "source",
-                source,
-                id_kind,
-                str(_value(event, "cap_sender", default="") or "")
-                if id_kind == "cap"
-                else "",
-                identifier,
-                issued,
-                bulletin,
-                report,
-                *quake_scope,
-                label,
-                *scope,
-            )
-
-    legacy = event_fingerprint(event)
-    add(
-        "content",
-        legacy,
-        issued,
-        report,
-        *quake_scope,
-        _canonical_fingerprint_text(_value(event, "instruction", default="")),
-        *sorted(
-            {_canonical_fingerprint_text(area) for area in _alert_display_areas(event)}
-        ),
-    )
-    return (*keys, legacy)
-
-
-def cold_warning_content_key(event: Any) -> str:
-    """Identify unchanged low-temperature warning content for delivery.
-
-    Args:
-        event: Normalized alert event.
-
-    Returns:
-        Content digest for the dedicated cold dataset, or an empty string.
-    """
-    if (
-        _event_category(event) != "cold"
-        or _value(event, "source") != "api"
-        or _value(event, "dataset_id") != "W-C0033-004"
-    ):
-        return ""
-    parts = (
-        _normalized_text(_value(event, "title")),
-        _normalized_text(_value(event, "description")),
-        _normalize_bulletin(_value(event, "bulletin_no")),
-        bool(_value(event, "is_cancellation")),
-        tuple(sorted({_normalized_text(area) for area in _event_areas(event)})),
-        tuple(sorted({_normalized_text(area) for area in _alert_display_areas(event)})),
-    )
-    return hashlib.sha256(repr(parts).encode("utf-8")).hexdigest()
 
 
 def subscription_accepts_event(subscription: Mapping[str, Any], event: Any) -> bool:
@@ -1054,12 +802,19 @@ def format_weather_forecast(forecast: Any, *, max_periods: int = 3) -> str:
     for index, period in enumerate(periods[:max_periods], start=1):
         start = _value(period, "start_time", "start", default=None)
         end = _value(period, "end_time", "end", default=None)
-        time_range = _display_forecast_range(start, end)
-        period_parts = [f"{index}. {time_range}"]
+        if start and end:
+            time_range = f"{_display_time(start)}－{_display_time(end)}"
+        elif start:
+            time_range = _display_time(start)
+        elif end:
+            time_range = _display_time(end)
+        else:
+            time_range = "預報時段未提供"
+        lines.append(f"\n{index}. {time_range}")
 
         weather = _value(period, "weather", "description", "wx", default=None)
         if weather not in (None, ""):
-            period_parts.append(str(weather).strip())
+            lines.append(f"天氣：{str(weather).strip()}")
         probability = _value(
             period,
             "rain_probability",
@@ -1071,7 +826,7 @@ def format_weather_forecast(forecast: Any, *, max_periods: int = 3) -> str:
             probability_text = str(probability).strip()
             if not probability_text.endswith("%"):
                 probability_text += "%"
-            period_parts.append(f"降雨 {probability_text}")
+            lines.append(f"降雨機率：{probability_text}")
         minimum = _value(
             period, "min_temperature", "min_temp", "minimum_temperature", default=None
         )
@@ -1081,215 +836,18 @@ def format_weather_forecast(forecast: Any, *, max_periods: int = 3) -> str:
         if minimum not in (None, "") or maximum not in (None, ""):
             minimum_text = str(minimum).strip() if minimum not in (None, "") else "—"
             maximum_text = str(maximum).strip() if maximum not in (None, "") else "—"
-            period_parts.append(f"{minimum_text}～{maximum_text} °C")
+            lines.append(f"溫度：{minimum_text}～{maximum_text} °C")
         comfort = _value(period, "comfort", "comfort_index", "ci", default=None)
         if comfort not in (None, ""):
-            period_parts.append(f"舒適度 {str(comfort).strip()}")
-        lines.append("｜".join(period_parts))
+            lines.append(f"舒適度：{str(comfort).strip()}")
 
     if not periods:
         lines.append("目前沒有可顯示的預報時段。")
-    link = _clean_url(str(_value(forecast, "link", "url", default="") or ""))
+    link = _value(forecast, "link", "url", default=None)
     if link:
-        lines.append(f"\n{link}")
+        lines.append(f"\n官方連結：{_clean_url(str(link))}")
+    lines.append("資料來源：交通部中央氣象署")
     return "\n".join(lines)
-
-
-def save_weather_card(forecasts: Sequence[Any], destination: Any) -> str:
-    """Render a readable, Traditional Chinese-first overview of city forecasts."""
-    from pathlib import Path
-
-    from PIL import Image, ImageDraw, ImageFont
-
-    city_labels = {
-        "臺北市": "TAIPEI",
-        "新北市": "NEW TAIPEI",
-        "桃園市": "TAOYUAN",
-        "臺中市": "TAICHUNG",
-        "臺南市": "TAINAN",
-        "高雄市": "KAOHSIUNG",
-        "基隆市": "KEELUNG",
-        "新竹縣": "HSINCHU CO.",
-        "新竹市": "HSINCHU CITY",
-        "苗栗縣": "MIAOLI",
-        "彰化縣": "CHANGHUA",
-        "南投縣": "NANTOU",
-        "雲林縣": "YUNLIN",
-        "嘉義縣": "CHIAYI CO.",
-        "嘉義市": "CHIAYI CITY",
-        "屏東縣": "PINGTUNG",
-        "宜蘭縣": "YILAN",
-        "花蓮縣": "HUALIEN",
-        "臺東縣": "TAITUNG",
-        "澎湖縣": "PENGHU",
-        "金門縣": "KINMEN",
-        "連江縣": "LIENCHIANG",
-    }
-    selected = list(forecasts)
-    if not selected:
-        raise ValueError("沒有可繪製的天氣預報。")
-
-    cjk_font_paths = (
-        Path(__file__).with_name("fonts") / "NotoSansCJKtc-Regular.otf",
-        Path(r"C:\Windows\Fonts\msyh.ttc"),
-        Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
-        Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
-        Path("/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc"),
-        Path("/usr/share/fonts/truetype/arphic/uming.ttc"),
-    )
-    latin_font_paths = (
-        Path(r"C:\Windows\Fonts\segoeui.ttf"),
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-    )
-    font_path = next((path for path in cjk_font_paths if path.is_file()), None)
-    if font_path is None:
-        font_path = next((path for path in latin_font_paths if path.is_file()), None)
-    has_cjk_font = font_path in cjk_font_paths
-
-    def font(size: int, *, bold: bool = False) -> Any:
-        if font_path is not None:
-            selected_path = font_path
-            if bold and has_cjk_font and Path(r"C:\Windows\Fonts\msyhbd.ttc").is_file():
-                selected_path = Path(r"C:\Windows\Fonts\msyhbd.ttc")
-            elif bold and not has_cjk_font:
-                bold_path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
-                if bold_path.is_file():
-                    selected_path = bold_path
-            return ImageFont.truetype(str(selected_path), size=size)
-        return ImageFont.load_default(size=size)
-
-    def short_weather(value: Any) -> str:
-        text = str(value or "").strip()
-        if has_cjk_font:
-            return text or "天氣資料未提供"
-        if any(word in text for word in ("雷", "雷雨", "雷暴")):
-            return "THUNDERSTORMS"
-        if any(word in text for word in ("雨", "陣雨")):
-            return "SHOWERS"
-        if "霧" in text:
-            return "FOG"
-        if "風" in text:
-            return "WINDY"
-        if "晴" in text:
-            return "SUNNY"
-        if "雲" in text:
-            return "CLOUDY"
-        return text[:24] if text.isascii() else "FORECAST"
-
-    width = 1120
-    outer = 32
-    header_height = 144
-    row_top = 194
-    row_height = 178
-    row_gap = 14
-    height = row_top + len(selected) * (row_height + row_gap) - row_gap + outer
-    image = Image.new("RGB", (width, height), "#eef3f1")
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle(
-        (outer, 22, width - outer, header_height + 22),
-        radius=24,
-        fill="#123c35",
-    )
-    logo_path = Path(__file__).with_name("logo.png")
-    if logo_path.is_file():
-        try:
-            with Image.open(logo_path) as logo_source:
-                logo = logo_source.convert("RGBA")
-                logo.thumbnail((58, 58), Image.Resampling.LANCZOS)
-                image.paste(logo, (56, 56), logo)
-        except OSError:
-            pass
-    title = "臺灣天氣預報" if has_cjk_font else "TAIWAN WEATHER"
-    subtitle = (
-        "未來 36 小時"
-        if has_cjk_font
-        else "36-HOUR OUTLOOK"
-    )
-    draw.text((150, 48), title, font=font(38, bold=True), fill="#ffffff")
-    draw.text(
-        (152, 104), subtitle, font=font(20), fill="#c8e6da"
-    )
-
-    for index, forecast in enumerate(selected):
-        y = row_top + index * (row_height + row_gap)
-        periods = list(getattr(forecast, "periods", ()) or ())[:3]
-        draw.rounded_rectangle(
-            (outer, y, width - outer, y + row_height),
-            radius=20,
-            fill="#ffffff",
-            outline="#dbe6e1",
-            width=1,
-        )
-        city = str(getattr(forecast, "city", "") or "")
-        city_label = city if has_cjk_font else city_labels.get(city, city[:16].upper())
-        city_font = font(31, bold=True)
-        while draw.textbbox((0, 0), city_label, font=city_font)[2] > 190:
-            city_font = font(max(20, city_font.size - 2), bold=True)
-            if city_font.size <= 20:
-                break
-        draw.text((58, y + 37), city_label, font=city_font, fill="#153f37")
-        draw.line((246, y + 24, 246, y + row_height - 24), fill="#e2ebe7", width=2)
-
-        for period_index in range(3):
-            x = 274 + period_index * 270
-            if period_index:
-                draw.line((x - 15, y + 26, x - 15, y + row_height - 26), fill="#edf1ef", width=1)
-            if period_index >= len(periods):
-                empty_text = "暫無資料" if has_cjk_font else "NO DATA"
-                draw.text((x, y + 56), empty_text, font=font(20), fill="#77847e")
-                continue
-            period = periods[period_index]
-            start = _value(period, "start_time", "start", default=None)
-            end = _value(period, "end_time", "end", default=None)
-            time_label = _display_forecast_range(
-                start, end, show_both_dates=True
-            )
-            draw.text((x, y + 20), time_label, font=font(15), fill="#6e7d76")
-            weather = short_weather(
-                _value(period, "weather", "description", "wx", default="")
-            )
-            draw.text((x, y + 47), weather, font=font(19, bold=True), fill="#153f37")
-            minimum = str(
-                _value(period, "min_temperature", "min_temp", default="—") or "—"
-            )
-            maximum = str(
-                _value(period, "max_temperature", "max_temp", default="—") or "—"
-            )
-            draw.text(
-                (x, y + 76),
-                f"{minimum}° － {maximum}°",
-                font=font(29, bold=True),
-                fill="#183e37",
-            )
-            raw_rain = _value(
-                period,
-                "rain_probability",
-                "precipitation_probability",
-                "pop",
-                default=None,
-            )
-            rain_text = str(raw_rain).strip().rstrip("%") if raw_rain not in (None, "") else "—"
-            rain_label = f"降雨機率 {rain_text}%" if has_cjk_font else f"RAIN {rain_text}%"
-            draw.text((x, y + 133), rain_label, font=font(15), fill="#566b63")
-            try:
-                rain_value = max(0, min(100, int(float(rain_text))))
-            except (TypeError, ValueError):
-                rain_value = 0
-            bar_left, bar_top, bar_width, bar_height = x + 130, y + 139, 105, 8
-            draw.rounded_rectangle(
-                (bar_left, bar_top, bar_left + bar_width, bar_top + bar_height),
-                radius=4,
-                fill="#e2ece8",
-            )
-            if rain_value:
-                fill_width = max(8, round(bar_width * rain_value / 100))
-                draw.rounded_rectangle(
-                    (bar_left, bar_top, bar_left + fill_width, bar_top + bar_height),
-                    radius=4,
-                    fill="#4f9f88",
-                )
-    image.save(destination, format="PNG", optimize=True)
-    return str(destination)
 
 
 def format_alert_event(event: Any) -> str:
@@ -1302,56 +860,52 @@ def format_alert_event(event: Any) -> str:
         Plain-text alert with official wording and source attribution.
     """
     category = _event_category(event)
-    default_title = ALERT_TYPE_LABELS[category]
+    label = ALERT_TYPE_LABELS[category]
     cancelled = bool(
         _value(event, "is_cancellation", "is_cancelled", "cancelled", default=False)
     )
-    published = _event_issue_at(event)
-    title = _display_alert_title(event, published) or default_title
-    description = str(
-        _value(event, "description", "summary", "content", default="") or ""
-    ).strip()
-    description = re.split(
-        r"(?im)^\s*(?:[二三四五六七八九十]+[、.．]\s*)?注意\s*[（(]?警戒[）)]?\s*事項.*$",
-        description,
-        maxsplit=1,
-    )[0].strip()
-    description = re.sub(
-        r"(?:[，,、]\s*)?請(?:注意(?:防範)?|嚴加戒備|提高警覺|小心|留意|防範)[^。！？.!?]*[。！？.!?]?\s*$",
-        "",
-        description,
-    )
-    if _normalized_text(description) == _normalized_text(title):
-        description = ""
-    if cancelled and not re.search(r"解除|取消|撤銷|終止|結束", title):
-        title += "（解除）"
-    lines = [f"【中央氣象署｜{title}】"]
+    heading = f"【中央氣象署｜{label}{'解除／取消資訊' if cancelled else ''}】"
+    lines = [heading]
+    title = _value(event, "title", "headline", default=None)
+    if title:
+        lines.append(str(title).strip())
 
     bulletin = _value(event, "bulletin_no", "report_no", "serial_no", default=None)
     if bulletin:
-        number = _normalize_bulletin(bulletin)
-        displayed_number = re.search(
-            r"第\s*([0-9]+)\s*報",
-            unicodedata.normalize("NFKC", f"{title} {description}"),
-        )
-        if not displayed_number or _normalize_bulletin(displayed_number[1]) != number:
-            lines.append(f"報次：{str(bulletin).strip()}")
-
-    is_earthquake = category in {"significant_earthquake", "local_earthquake"}
-    origin = _value(event, "origin_at", default=None) if is_earthquake else None
-    if origin:
-        lines.append(f"發震時間：{_display_time(origin, seconds=True)}")
-    elif published:
+        lines.append(f"報次：{str(bulletin).strip()}")
+    published = _value(
+        event,
+        "published_at",
+        "published_time",
+        "sent_at",
+        default=None,
+    )
+    if published:
         lines.append(f"發布時間：{_display_time(published)}")
+    effective = _value(event, "effective_at", "effective_time", default=None)
+    if effective:
+        lines.append(f"生效時間：{_display_time(effective)}")
+    expires = _value(event, "expires_at", "expire_time", default=None)
+    if expires:
+        lines.append(f"到期時間：{_display_time(expires)}")
 
-    if is_earthquake:
-        lines.extend(_earthquake_details(event, description))
+    areas = _event_areas(event)
+    if areas:
+        lines.append(f"影響區域：{'、'.join(areas)}")
+    magnitude = _value(event, "magnitude", default=None)
+    if magnitude not in (None, ""):
+        lines.append(f"地震規模：{str(magnitude).strip()}")
+    location = _value(event, "location", "epicenter", default=None)
+    if location:
+        lines.append(f"位置：{str(location).strip()}")
 
+    description = _value(event, "description", "summary", "content", default=None)
     if description:
-        lines.append(f"\n{description}")
-    link = _clean_url(str(_value(event, "link", "url", default="") or ""))
+        lines.append(f"\n{str(description).strip()}")
+    link = _value(event, "link", "url", default=None)
     if link:
-        lines.append(f"\n{link}")
+        lines.append(f"\n官方連結：{_clean_url(str(link))}")
+    lines.append("資料來源：交通部中央氣象署")
     return "\n".join(lines)
 
 
@@ -1561,7 +1115,6 @@ def mark_event_seen(
     seen_events: Mapping[str, Any] | None,
     event: Any,
     *,
-    fingerprint: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Record an event fingerprint and prune the resulting state.
@@ -1569,14 +1122,13 @@ def mark_event_seen(
     Args:
         seen_events: Existing fingerprint-to-record mapping.
         event: Alert event to mark.
-        fingerprint: Previously resolved identity for source or version aliases.
         now: Observation time.
 
     Returns:
         New pruned seen-event mapping.
     """
     result = dict(seen_events or {})
-    fingerprint = fingerprint or event_fingerprint(event)
+    fingerprint = event_fingerprint(event)
     timestamp = _normalize_timestamp(now or datetime.now(TAIPEI_TIMEZONE))
     existing = result.get(fingerprint)
     record = dict(existing) if isinstance(existing, Mapping) else {}
@@ -1654,8 +1206,8 @@ def delivery_key(event_fingerprint_value: str, target_umo: str, part: str) -> st
     Raises:
         ValidationError: The part is unsupported.
     """
-    if part not in {"text", "image", *MEDIA_LABELS, *MANUAL_MEDIA_LABELS}:
-        raise ValidationError("傳送內容類型無效。")
+    if part not in {"text", "image"}:
+        raise ValidationError("傳送部分只支援 text 或 image。")
     target_digest = hashlib.sha256(str(target_umo).encode("utf-8")).hexdigest()[:16]
     return f"{event_fingerprint_value}:{target_digest}:{part}"
 
@@ -1667,11 +1219,7 @@ def mark_delivery_status(
     target_umo: str,
     part: str,
     succeeded: bool,
-    unconfirmed: bool = False,
     error: str | None = None,
-    content: Mapping[str, Any] | None = None,
-    source: str | None = None,
-    dataset_id: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Record one text or image delivery attempt and prune state.
@@ -1682,11 +1230,7 @@ def mark_delivery_status(
         target_umo: Full unified message origin.
         part: ``text`` or ``image``.
         succeeded: Whether AstrBot accepted the delivery.
-        unconfirmed: A platform call ended without a positive or negative receipt.
         error: Optional sanitized failure summary.
-        content: Optional snapshot of the attempted delivery.
-        source: Optional alert source, either ``api`` or ``rss``.
-        dataset_id: Optional CWA API dataset identifier.
         now: Attempt time.
 
     Returns:
@@ -1713,33 +1257,12 @@ def mark_delivery_status(
         "event_fingerprint": str(event_fingerprint_value),
         "target_umo": str(target_umo),
         "part": part,
-        "status": "success"
-        if succeeded
-        else "unconfirmed"
-        if unconfirmed
-        else "failed",
+        "status": "success" if succeeded else "failed",
         "attempts": max(0, attempts) + 1,
-        "first_attempt_at": (
-            previous.get("first_attempt_at", timestamp)
-            if isinstance(previous, Mapping)
-            else timestamp
-        ),
         "last_attempt_at": timestamp,
         "delivered_at": delivered_at,
-        "error": (
-            None
-            if succeeded
-            else str(error or ("平台未確認是否送達。" if unconfirmed else "未知錯誤"))[
-                :500
-            ]
-        ),
+        "error": None if succeeded else str(error or "未知錯誤")[:500],
     }
-    if content is not None:
-        result[key]["content"] = dict(content)
-    if source in {"api", "rss"}:
-        result[key]["source"] = source
-    if dataset_id and source == "api":
-        result[key]["dataset_id"] = str(dataset_id)[:64]
     return prune_delivery_status(result, now=now)
 
 
@@ -1935,24 +1458,6 @@ def _event_category(event: Any) -> str:
     return _CATEGORY_ALIASES.get(value, _CATEGORY_ALIASES.get(value.lower(), "other"))
 
 
-def _event_issue_at(event: Any) -> Any:
-    """Avoid relabeling an event's onset or earthquake origin as an issue time."""
-    issued = _value(event, "issue_at", default=None)
-    if issued is not None:
-        return issued
-    return _value(event, "published_at", "published_time", "sent_at", default=None)
-
-
-def _alert_display_areas(event: Any) -> list[str]:
-    """Prefer original CAP area descriptions over a county routing projection."""
-    areas = _value(event, "display_areas", default=None)
-    if areas:
-        display = _event_areas({"areas": areas})
-        if display:
-            return display
-    return _event_areas(event)
-
-
 def _event_areas(event: Any) -> list[str]:
     """Extract non-empty affected-area strings from an event.
 
@@ -2137,12 +1642,11 @@ def _canonical_event_time(value: Any) -> str:
     return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _display_time(value: Any, *, seconds: bool = False) -> str:
+def _display_time(value: Any) -> str:
     """Format one timestamp for Traditional Chinese user messages.
 
     Args:
         value: Datetime or timestamp text.
-        seconds: Include seconds for earthquake origin times.
 
     Returns:
         Taipei-local display time or the untouched source text.
@@ -2150,72 +1654,7 @@ def _display_time(value: Any, *, seconds: bool = False) -> str:
     parsed = _parse_datetime(value)
     if parsed is None:
         return str(value or "未提供").strip()
-    pattern = "%Y/%m/%d %H:%M:%S" if seconds else "%Y/%m/%d %H:%M"
-    return _as_taipei(parsed).strftime(pattern)
-
-
-def _display_alert_title(event: Any, published: Any) -> str:
-    """Drop duplicate RSS timestamps without dropping the cancellation verb."""
-    title = str(_value(event, "title", "headline", default="") or "").strip()
-    title = re.sub(
-        r"^(?:交通部)?中央氣象署(?:\s*[|｜:：\-－—]\s*|\s+|發布|發佈)", "", title
-    )
-    issue = _parse_datetime(published)
-    if issue:
-        issue = _as_taipei(issue)
-        prefix = (
-            rf"^0?{issue.month}\s*/\s*0?{issue.day}\s+0?{issue.hour}\s*:\s*{issue.minute:02d}"
-            r"(?:\s*:\s*[0-9]{2})?\s*(?:(?:發布|發佈)\s*[:：\-－—|｜]?\s*|(?=解除|取消|撤銷|結束|終止))"
-        )
-        title = re.sub(prefix, "", title, count=1)
-    return title.strip()
-
-
-def _earthquake_details(event: Any, description: str) -> list[str]:
-    """List only structured earthquake details absent from the official prose."""
-    fields = (
-        ("規模", _value(event, "magnitude")),
-        ("震央", _value(event, "location", "epicenter")),
-        ("深度", _value(event, "depth_km")),
-        ("最大震度", _value(event, "max_intensity")),
-    )
-    body = _canonical_fingerprint_text(description)
-    extra = []
-    for label, value in fields:
-        if value in (None, ""):
-            continue
-        text = str(value).strip()
-        token = _canonical_fingerprint_text(text)
-        if token and label == "震央" and token in body:
-            continue
-        if token and re.search(
-            rf"{label}(?:為|達)?{re.escape(token)}(?![0-9.強弱])", body
-        ):
-            continue
-        if label == "深度" and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", text):
-            text += " 公里"
-        extra.append(f"{label}：{text}")
-    return ["｜".join(extra[start : start + 2]) for start in range(0, len(extra), 2)]
-
-
-def _display_forecast_range(
-    start: Any, end: Any, *, show_both_dates: bool = False
-) -> str:
-    """Shorten dates without obscuring a date change or replacing RSS labels."""
-    first, last = _parse_datetime(start), _parse_datetime(end)
-    if first and last:
-        first, last = _as_taipei(first), _as_taipei(last)
-        pattern = "%m/%d %H:%M" if show_both_dates else (
-            "%m/%d %H:%M" if first.year == last.year else "%Y/%m/%d %H:%M"
-        )
-        end_pattern = (
-            pattern
-            if show_both_dates or first.date() != last.date()
-            else "%H:%M"
-        )
-        return f"{first.strftime(pattern)}－{last.strftime(end_pattern)}"
-    times = [_display_time(value) for value in (start, end) if value]
-    return "－".join(times) or "預報時段未提供"
+    return _as_taipei(parsed).strftime("%Y/%m/%d %H:%M")
 
 
 def _clean_url(value: str) -> str:
@@ -2225,32 +1664,10 @@ def _clean_url(value: str) -> str:
         value: URL to display.
 
     Returns:
-        URL without private query components, preserving a verified tsunami key.
+        URL without query string or fragment.
     """
-    try:
-        parts = urlsplit(value.strip())
-    except ValueError:
-        return ""
-    if (
-        parts.scheme not in {"http", "https"}
-        or not parts.hostname
-        or "@" in parts.netloc
-    ):
-        return ""
-    query = ""
-    if (
-        parts.scheme == "https"
-        and parts.netloc.lower() in {"scweb.cwa.gov.tw", "scweb.cwa.gov.tw:443"}
-        and parts.path == "/zh-tw/tsunami/details"
-    ):
-        codes = [
-            v
-            for k, v in parse_qsl(parts.query, keep_blank_values=True)
-            if k == "fileString"
-        ]
-        if len(codes) == 1 and re.fullmatch(r"[0-9]{8}", codes[0]):
-            query = f"fileString={codes[0]}"
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+    parts = urlsplit(value.strip())
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
 def _split_long_segment(segment: str, limit: int) -> list[str]:
@@ -2358,7 +1775,6 @@ __all__ = [
     "due_forecast_slots",
     "effective_api_key",
     "event_fingerprint",
-    "event_identity_keys",
     "event_is_recent",
     "event_was_seen",
     "filter_subscriptions",

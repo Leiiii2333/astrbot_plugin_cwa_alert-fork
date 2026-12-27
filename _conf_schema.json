@@ -1,0 +1,281 @@
+{
+  "enabled": {
+    "description": "启用自动播报",
+    "type": "bool",
+    "default": false,
+    "hint": "总开关。关闭后不轮询预警，也不会发送定时天气。"
+  },
+  "source_mode": {
+    "description": "数据来源模式",
+    "type": "string",
+    "default": "auto",
+    "options": [
+      "auto",
+      "api",
+      "rss"
+    ],
+    "hint": "auto：中央气象台接口优先，失败后降级到备用接口；api：仅中央气象台；rss：仅备用接口。"
+  },
+  "poll_interval_seconds": {
+    "description": "预警轮询间隔（秒）",
+    "type": "int",
+    "default": 120,
+    "hint": "建议 60 至 600 秒。"
+  },
+  "taiwan_enabled": {
+    "description": "启用台湾预警接入",
+    "type": "bool",
+    "default": false,
+    "hint": "通过中央气象署开放数据（CWA Open Data）播报台湾县市气象预警、地震与台风消息。需要在插件页面填写开放数据授权码，且运行 AstrBot 的主机能访问 opendata.cwa.gov.tw；关闭时完全不请求台湾源。"
+  },
+  "taiwan_poll_interval_seconds": {
+    "description": "台湾预警轮询间隔（秒）",
+    "type": "int",
+    "default": 600,
+    "hint": "台湾源默认 600 秒轮询一次，以节省开放数据 API 调用次数，范围 120 至 3600 秒。"
+  },
+  "request_timeout_seconds": {
+    "description": "HTTP 请求超时（秒）",
+    "type": "int",
+    "default": 15,
+    "hint": "单次网络请求总超时，范围 5 至 120 秒。"
+  },
+  "request_attempts": {
+    "description": "HTTP 请求重试次数",
+    "type": "int",
+    "default": 3,
+    "hint": "遇到 5xx 或网络错误时的最大尝试次数，范围 1 至 5。"
+  },
+  "max_message_length": {
+    "description": "单条消息最大长度",
+    "type": "int",
+    "default": 1800,
+    "hint": "超长消息会按段落自动分段发送，范围 200 至 5000。"
+  },
+  "forecast_grace_minutes": {
+    "description": "天气补发时间窗（分钟）",
+    "type": "int",
+    "default": 30,
+    "hint": "错过定时天气后仍允许补发的分钟数，0 表示不补发。"
+  },
+  "fallback_recent_hours": {
+    "description": "备用接口只播报最近 N 小时",
+    "type": "int",
+    "default": 6,
+    "hint": "从备用接口建立基线时，只发送发布时间在该时间范围内的预警。"
+  },
+  "state_retention_days": {
+    "description": "运行状态保留天数",
+    "type": "int",
+    "default": 30,
+    "hint": "已见事件与发送记录的保留天数。"
+  },
+  "state_max_entries": {
+    "description": "运行状态最大条数",
+    "type": "int",
+    "default": 2000,
+    "hint": "已见事件与发送记录各自最多保留的条数。"
+  },
+  "alert_title_prefix": {
+    "description": "预警标题前缀",
+    "type": "string",
+    "default": "【中国气象预警】",
+    "hint": "预警消息标题开头显示的文本。"
+  },
+  "weather_title_prefix": {
+    "description": "天气标题前缀",
+    "type": "string",
+    "default": "【天气预报】",
+    "hint": "定时天气消息标题开头显示的文本。"
+  },
+  "send_source_footer": {
+    "description": "发送数据来源行",
+    "type": "bool",
+    "default": true,
+    "hint": "关闭后消息末尾不再显示数据来源。"
+  },
+  "command_register_enabled": {
+    "description": "启用 /cwa_register",
+    "type": "bool",
+    "default": true
+  },
+  "command_unregister_enabled": {
+    "description": "启用 /cwa_unregister",
+    "type": "bool",
+    "default": true
+  },
+  "command_weather_enabled": {
+    "description": "启用 /cwa_weather",
+    "type": "bool",
+    "default": true
+  },
+  "command_status_enabled": {
+    "description": "启用 /cwa_status",
+    "type": "bool",
+    "default": true
+  },
+  "command_test_enabled": {
+    "description": "启用 /cwa_test",
+    "type": "bool",
+    "default": true
+  },
+  "command_test_weather_enabled": {
+    "description": "启用 /cwa_test_weather",
+    "type": "bool",
+    "default": true,
+    "hint": "使用科幻城市库推送一条测试天气预报，来源改为该城市气象机构。"
+  },
+  "command_test_alert_enabled": {
+    "description": "启用 /cwa_test_alert",
+    "type": "bool",
+    "default": true,
+    "hint": "选择一条近期灾害预警，替换为带所属组织的科幻城市后推送。"
+  },
+  "manual_targets": {
+    "description": "手动推送目标 UMO",
+    "type": "list",
+    "default": [],
+    "hint": "直接填写聊天群组或私聊的完整 UMO，例如 aiocqhttp:GroupMessage:123456、telegram:FriendMessage:123456。填写后无需在群内执行 /cwa_register。"
+  },
+  "target_whitelist": {
+    "description": "目标白名单（兼容旧配置）",
+    "type": "list",
+    "default": [],
+    "hint": "非空时只向这里的 UMO 推送。",
+    "invisible": true
+  },
+  "target_blacklist": {
+    "description": "目标黑名单（兼容旧配置）",
+    "type": "list",
+    "default": [],
+    "hint": "黑名单优先：命中后一定不推送。",
+    "invisible": true
+  },
+  "city_whitelist": {
+    "description": "城市白名单（兼容旧配置）",
+    "type": "list",
+    "default": [],
+    "hint": "非空时预警只推送给这些城市/省份。",
+    "invisible": true
+  },
+  "city_blacklist": {
+    "description": "城市黑名单（兼容旧配置）",
+    "type": "list",
+    "default": [],
+    "hint": "命中这些城市/省份的预警不推送。",
+    "invisible": true
+  },
+  "alert_type_whitelist": {
+    "description": "预警类型白名单",
+    "type": "list",
+    "default": [],
+    "hint": "非空时只推送这些预警类型。"
+  },
+  "alert_type_blacklist": {
+    "description": "预警类型黑名单",
+    "type": "list",
+    "default": [],
+    "hint": "命中这些类型的预警不推送。"
+  },
+  "default_forecast_times": {
+    "description": "默认天气播报时间",
+    "type": "list",
+    "default": [
+      "07:30",
+      "18:30"
+    ],
+    "hint": "新建订阅规则时使用的默认时间，24 小时制，最多 4 个。"
+  },
+  "default_alert_types": {
+    "description": "默认灾害类型",
+    "type": "list",
+    "default": [
+      "earthquake",
+      "tsunami",
+      "typhoon",
+      "rainstorm",
+      "snowstorm",
+      "cold",
+      "wind",
+      "dust",
+      "heat",
+      "drought",
+      "thunder",
+      "hail",
+      "frost",
+      "fog",
+      "road_ice",
+      "other"
+    ],
+    "hint": "新建订阅规则时默认勾选的类型。"
+  },
+  "default_cities": {
+    "description": "默认地区",
+    "type": "list",
+    "default": [
+      "北京"
+    ],
+    "hint": "新建订阅规则时默认选择的地区。可填省（广东）、市（深圳）或区县（深圳南山），区县写法为“城市+区县”。"
+  },
+  "verbose_logging": {
+    "description": "详细日志",
+    "type": "bool",
+    "default": false,
+    "hint": "开启后输出更多调试日志；普通用户建议关闭。"
+  },
+  "weather_target_whitelist": {
+    "description": "日常天气目标白名单",
+    "type": "list",
+    "default": [],
+    "hint": "非空时只向这里的 UMO 推送日常天气。"
+  },
+  "weather_target_blacklist": {
+    "description": "日常天气目标黑名单",
+    "type": "list",
+    "default": [],
+    "hint": "日常天气黑名单优先。"
+  },
+  "weather_city_whitelist": {
+    "description": "日常天气地区白名单",
+    "type": "list",
+    "default": [],
+    "hint": "非空时日常天气只推送这些地区。支持省/市/区县，黑名单优先。"
+  },
+  "weather_city_blacklist": {
+    "description": "日常天气地区黑名单",
+    "type": "list",
+    "default": [],
+    "hint": "这些地区不推送日常天气；填写城市会同时屏蔽其下辖所有区县。"
+  },
+  "alert_target_whitelist": {
+    "description": "预警目标白名单",
+    "type": "list",
+    "default": [],
+    "hint": "非空时只向这里的 UMO 推送预警。"
+  },
+  "alert_target_blacklist": {
+    "description": "预警目标黑名单",
+    "type": "list",
+    "default": [],
+    "hint": "预警目标黑名单优先。"
+  },
+  "alert_city_whitelist": {
+    "description": "预警地区白名单",
+    "type": "list",
+    "default": [],
+    "hint": "非空时预警只推送这些地区。支持省/市/区县，黑名单优先。"
+  },
+  "alert_city_blacklist": {
+    "description": "预警地区黑名单",
+    "type": "list",
+    "default": [],
+    "hint": "这些地区的预警不推送；填写城市会同时屏蔽其下辖所有区县。"
+  },
+  "subscriptions": {
+    "description": "订阅规则（由插件页面维护）",
+    "type": "list",
+    "default": [],
+    "invisible": true,
+    "hint": "该字段由插件页面写入配置文件，用于配置文件和页面双向同步。"
+  }
+}

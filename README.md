@@ -291,37 +291,16 @@ wechatpadpro:FriendMessage:123456
 ```bash
 python -m compileall -q .
 node --check pages/settings/app.js
-python -m unittest discover -s tests -p 'test_china.py' -v
-python -m unittest discover -s tests -p 'test_regions.py' -v
-python -m unittest discover -s tests -p 'test_taiwan.py' -v
-python -m unittest discover -s tests -p 'test_config_sync.py' -v
-python -m unittest discover -s tests -p 'test_main.py' -v
-python -m unittest discover -s tests -p 'test_cwa_client.py' -v
-python -m unittest discover -s tests -p 'test_service.py' -v
-```
-
-也可以一次运行全部用例：
-
-```bash
 python -m unittest discover -s tests -v
-```
-
-区县数据集可重新生成：
-
-```bash
-python tools/generate_china_districts.py
 ```
 
 测试文件分工：
 
 | 文件 | 覆盖内容 |
 | --- | --- |
-| `test_china.py` | 大陆数据源的解析、分类与格式化 |
-| `test_regions.py` | 区县区域层、省/市/区链解析与预警匹配规则 |
-| `test_taiwan.py` | 台湾 22 县市区域模型、CWA 事件转换、匹配规则与失败隔离 |
-| `test_config_sync.py` | 插件页面与 `_conf_schema.json`/插件配置文件的联通、兜底与密钥隐藏 |
-| `test_main.py` | 插件主类：轮询、来源降级、基线、发送、图像重试、管理页接口 |
-| `test_cwa_client.py`、`test_service.py` | 仅用于保留的旧版中央气象署参考模块（`cwa_client.py`、`service.py`），大陆版 `main.py` 不使用这两个模块 |
+| `test_mainland_core.py` | 大陆省/市/区县区域链解析、大陆主线默认配置（台湾 CWA 默认关闭）、`_conf_schema.json` / `metadata.yaml` 卫生检查与 5 次失败熔断器状态机 |
+
+> **改版说明**：本 Fork 以**中国大陆气象/地震/海啸预警为主线**，已精简移除原上游台湾专属的旧 `service.py`、繁体中文字体包 `fonts/` 与旧台湾 v0.2.1 单元测试；台湾 22 县市 CWA 数据源仍保留为可选扩展（默认关闭，需要授权码时通过 `taiwan_client.py` 启用）。
 
 ## 免责声明
 

@@ -1722,6 +1722,13 @@ class CWAAlertPlugin(Star):
         *,
         label: str,
     ) -> None:
+        """Send an admin-triggered manual test push.
+
+        Admin test pushes intentionally bypass ``allow_send`` so operators can
+        manually probe a circuit-broken target; a successful delivery still
+        invokes ``_circuit_breaker.record_success`` inside ``_send_text`` to
+        clear any open breaker state.
+        """
         target_umo = self._current_test_target(event)
         validation_error = self._validate_target_umo(target_umo)
         if validation_error:
@@ -1816,6 +1823,7 @@ class CWAAlertPlugin(Star):
             return
         await self._send_test_push(event, text, label="预警")
 
+    @filter.permission_type(filter.PermissionType.ADMIN)
     @filter.command("cwa_test")
     async def cwa_test(self, event: AstrMessageEvent) -> None:
         """Send one proactive test message to the registered current group."""

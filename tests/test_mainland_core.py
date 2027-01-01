@@ -94,5 +94,59 @@ class TargetCircuitBreakerTests(unittest.TestCase):
         self.assertEqual(reason, "")
 
 
+class AdminCommandGuardAndTestPushTests(unittest.TestCase):
+    def test_all_privileged_commands_including_cwa_test_require_admin(self) -> None:
+        import ast
+
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+
+        privileged = {
+            "cwa_register",
+            "cwa_unregister",
+            "cwa_reset",
+            "cwa_test",
+            "cwa_test_weather",
+            "cwa_test_alert",
+        }
+        found: dict[str, list[str]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.AsyncFunctionDef) and node.name in privileged:
+                found[node.name] = [ast.unparse(dec) for dec in node.decorator_list]
+
+        self.assertEqual(set(found.keys()), privileged)
+        for cmd_name, decorators in found.items():
+            self.assertTrue(
+                any("permission_type" in dec and "ADMIN" in dec for dec in decorators),
+                f"Expected ADMIN permission_type decorator on {cmd_name}, got: {decorators}",
+            )
+
+    def test_admin_probe_resets_open_circuit_breaker_on_success(self) -> None:
+        cb_mod = _load_submodule("circuit_breaker")
+        now = [2000.0]
+        breaker = cb_mod.TargetCircuitBreaker(
+            failure_threshold=2,
+            base_backoff_seconds=10.0,
+            max_backoff_seconds=60.0,
+            recovery_cooldown_seconds=300.0,
+            clock=lambda: now[0],
+        )
+        target = "lark:GroupMessage:group_admin_probe_test"
+        breaker.record_failure(target, "err-1")
+        breaker.record_failure(target, "err-2")
+
+        # Automated delivery is blocked while open
+        allowed, reason = breaker.allow_send(target)
+        self.assertFalse(allowed)
+        self.assertEqual(reason, "circuit_open")
+
+        # Admin manual test push bypasses allow_send and calls record_success when send succeeds
+        breaker.record_success(target)
+        self.assertIsNone(breaker.get_state(target))
+        allowed_after, reason_after = breaker.allow_send(target)
+        self.assertTrue(allowed_after)
+        self.assertEqual(reason_after, "")
+
+
 if __name__ == "__main__":
     unittest.main()

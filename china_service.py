@@ -1354,16 +1354,6 @@ def event_fingerprint(event: Any) -> str:
     bulletin = _normalize_bulletin(
         _value(event, "bulletin_no", "report_no", "serial_no", default="")
     )
-    published = _canonical_event_time(
-        _value(
-            event,
-            "published_at",
-            "published_time",
-            "sent_at",
-            "update_time",
-            default=None,
-        )
-    )
     areas = sorted(
         {
             canonical
@@ -1374,7 +1364,7 @@ def event_fingerprint(event: Any) -> str:
     description = _canonical_fingerprint_text(
         _value(event, "description", "summary", "content", default="")
     )
-    parts = [category, title, bulletin, published, "|".join(areas), description]
+    parts = [category, title, bulletin, "|".join(areas), description]
     canonical = "\x1f".join(parts)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
